@@ -20,11 +20,12 @@ ailimitsleft is a small native macOS menu bar app (Swift, SwiftUI `MenuBarExtra`
 |---|---|
 | `Sources/ailimitsleft/App.swift` | App entry, `Store` (refresh timer, state, menu bar icon), `scanAll` shared with `--dump`, formatting |
 | `Sources/ailimitsleft/Views.swift` | All SwiftUI views of the panel |
-| `Sources/ailimitsleft/Limits.swift` | Codex limits from session logs, local 5h and weekly window estimate for Claude and Antigravity |
+| `Sources/ailimitsleft/Limits.swift` | Codex limits from session logs, real Claude limits saved by the status line script, local 5h and weekly window estimate |
 | `Sources/ailimitsleft/Usage.swift` | Parses local `.jsonl` logs into token records (a grown file only from where it stopped), totals per period |
 | `Sources/ailimitsleft/Prices.swift` | API prices, local budgets, `PriceBook` (price lookup per model), safe loading of the editable copies in `~/Library/Application Support/ailimitsleft/` |
 | `Sources/ailimitsleft/Dump.swift` | `--dump`, `--panel` and `--icon` modes |
 | `Tests/ailimitsleftTests/` | Parser, incremental read, window and config tests, with made-up log lines only |
+| `scripts/claude-statusline.sh` | Claude Code status line: saves only `rate_limits` to the app's folder, one file per account |
 | `build.sh` | Builds `ailimitsleft.app`, ad-hoc signs it, installs it |
 | `test.sh` | Runs the tests |
 
@@ -34,7 +35,8 @@ ailimitsleft is a small native macOS menu bar app (Swift, SwiftUI `MenuBarExtra`
 2. Read only. Never write to any tool's files, never read Keychain, login or auth files.
 3. No subprocesses (`security`, `ps`, `lsof`, `pgrep` or others).
 4. The app writes only to its own folder in `~/Library/Application Support/ailimitsleft/`.
-5. Keep it light on battery: rescan only changed files, no timers faster than the 10 minute refresh.
+5. No account risk: only data the tools write or hand over through documented features. Never call a usage API or reuse a login, even if it would be more exact.
+6. Keep it light on battery: rescan only changed files, no timers faster than the 10 minute refresh.
 
 ## Style
 

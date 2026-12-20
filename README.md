@@ -44,12 +44,24 @@ Run the tests:
 
 | | Limits (5h, week) | Tokens and cost |
 |---|---|---|
-| Claude Code | Local estimate: usage in the current 5h and weekly window vs `budgets.json` | `~/.claude/projects/**/*.jsonl` |
+| Claude Code | Real limits from the Claude Code status line (see below), else a local estimate vs `budgets.json` | `~/.claude/projects/**/*.jsonl` |
 | Claude (2nd) | Same, shown only if `~/.claude-personal` exists | `~/.claude-personal/projects/**/*.jsonl` |
 | Codex | Last `rate_limits` written in the session logs | `~/.codex/sessions/**/*.jsonl` |
 | Antigravity | Local estimate: usage in the current 5h and weekly window vs `budgets.json` | `~/.gemini/antigravity*/brain/**/transcript_full.jsonl` |
 
-Claude Code and Antigravity do not write their limits to local logs, so the app estimates them. Edit `~/Library/Application Support/ailimitsleft/budgets.json` (button "Budgets" in the panel) to set the 5h and weekly USD-equivalent budgets that match your plan.
+### Real Claude limits
+
+Claude Code passes your real 5 hour and weekly limits to its status line script. `scripts/claude-statusline.sh` (copied by `build.sh` to `~/Library/Application Support/ailimitsleft/`) keeps only those limits in that folder and prints a short status line. Turn it on in `~/.claude/settings.json`, and in the settings of a second account:
+
+```json
+"statusLine": { "type": "command", "command": "sh \"$HOME/Library/Application Support/ailimitsleft/claude-statusline.sh\"" }
+```
+
+This is a normal Claude Code feature: the app makes no network call and reads no login data. The numbers update with every Claude Code message. Calls logged after the last update are added at the rate the real numbers show. Once a window resets, the app estimates again from the real reset time. Needs `jq` (part of macOS 15 and later). Usage on claude.ai or other computers shows up with your next Claude Code message.
+
+### Local estimate
+
+Antigravity does not write its limits to local logs, and Claude only does through the status line, so otherwise the app estimates them. Edit `~/Library/Application Support/ailimitsleft/budgets.json` (button "Budgets" in the panel) to set the 5h and weekly USD-equivalent budgets that match your plan.
 
 A window starts with your first call (rounded down to the hour) and resets all at once 5 hours (or 7 days) later. The next call after that starts a new one.
 

@@ -202,7 +202,8 @@ final class Store: ObservableObject {
             if t == .codex {
                 out.limits[t] = Result { try Limits.codex(files: scanner.files[.codex] ?? []) }
             } else {
-                out.limits[t] = .success(Limits.localEstimate(for: t, records: recs, prices: book, budgets: budgets.table, now: now))
+                let live = t.isClaude ? Limits.claudeLive(for: t) : nil
+                out.limits[t] = .success(Limits.localEstimate(for: t, records: recs, prices: book, budgets: budgets.table, live: live, now: now))
             }
         }
         return out

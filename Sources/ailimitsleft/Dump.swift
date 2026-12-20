@@ -60,7 +60,7 @@ enum Dump {
                 print("\(t.rawValue) [\(l.plan ?? "?")]  5h: \(w(l.fiveHour))  week: \(w(l.weekly))")
                 if let e = l.extra { print("   \(e)") }
                 if let n = l.note { print("   ! \(n)") }
-                if t == .codex { print("   as of \(Fmt.ago(l.fetchedAt))") }
+                if let a = l.asOf { print("   \(a), \(Fmt.ago(l.fetchedAt))") }
             case .failure(let e)?:
                 print("\(t.rawValue): \(e.localizedDescription)")
             case nil:

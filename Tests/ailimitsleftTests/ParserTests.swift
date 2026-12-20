@@ -115,6 +115,42 @@ private func data(_ lines: [String]) -> Data { Data((lines.joined(separator: "\n
         #expect(Limits.activeWindow(recs, length: 5 * 3600, now: t0.addingTimeInterval(12 * 3600)) == nil)
     }
 
+    /// $20 of made-up usage (1M output tokens at the default Opus 5.5 price).
+    func paid(_ minutes: Double) -> UsageRecord {
+        UsageRecord(date: t0.addingTimeInterval(minutes * 60), model: "claude-opus-5-5", output: 1_000_000)
+    }
+
+    @Test func liveFileIsRead() throws {
+        let l = try #require(Limits.parseLive(Data(#"{"saved":1767262800.5,"rate_limits":{"five_hour":{"used_percentage":1.5,"resets_at":1767276000},"seven_day":{"used_percentage":11,"resets_at":1767800000}}}"#.utf8)))
+        #expect(l.fiveHour?.usedPercent == 1.5)
+        #expect(l.weekly?.resetsAt == Date(timeIntervalSince1970: 1767800000))
+        #expect(l.savedAt == Date(timeIntervalSince1970: 1767262800.5))
+        #expect(Limits.parseLive(Data(#"{"saved":1,"rate_limits":{}}"#.utf8)) == nil)
+    }
+
+    @Test func liveNumbersWinAndLaterCallsAddAtTheSameRate() throws {
+        // Snapshot: $20 so far is 10% of the week. Another $20 after it should make about 20%.
+        let live = Limits.Live(fiveHour: nil,
+                               weekly: LimitWindow(usedPercent: 10, resetsAt: t0.addingTimeInterval(5 * 86400)),
+                               savedAt: t0.addingTimeInterval(5 * 60))
+        let l = Limits.localEstimate(for: .claude, records: [paid(0), paid(30)], prices: PriceBook(Prices.defaults),
+                                     budgets: [:], live: live, now: t0.addingTimeInterval(3600))
+        #expect(l.plan == "Live")
+        let week = try #require(l.weekly)
+        #expect(abs(week.usedPercent - 20) < 0.001)
+        #expect(week.resetsAt == t0.addingTimeInterval(5 * 86400))
+    }
+
+    @Test func afterAResetTheWeekKeepsTheRealRhythm() throws {
+        let resets = t0.addingTimeInterval(-86400)
+        let live = Limits.Live(fiveHour: nil, weekly: LimitWindow(usedPercent: 50, resetsAt: resets),
+                               savedAt: t0.addingTimeInterval(-2 * 86400))
+        let l = Limits.localEstimate(for: .claude, records: [paid(0)], prices: PriceBook(Prices.defaults),
+                                     budgets: [:], live: live, now: t0.addingTimeInterval(3600))
+        #expect(l.plan == "Local est.")
+        #expect(l.weekly?.resetsAt == resets.addingTimeInterval(7 * 86400))
+    }
+
     @Test func fixedWindowLinesUpWithTheAnchor() {
         let week: TimeInterval = 7 * 86400
         let w = Limits.fixedWindow(anchor: t0, length: week, now: t0.addingTimeInterval(-86400))

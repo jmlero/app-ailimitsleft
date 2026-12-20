@@ -30,6 +30,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --sign - "$APP"
 
+# The Claude Code status line script goes to the app's own folder (see README, "Real Claude limits").
+SUPPORT="$HOME/Library/Application Support/$NAME"
+mkdir -p "$SUPPORT"
+cp scripts/claude-statusline.sh "$SUPPORT/claude-statusline.sh"
+
 # Stop the running copy, then replace it.
 if pkill -ix "$NAME" 2>/dev/null; then
   while pgrep -ix "$NAME" >/dev/null; do sleep 0.2; done

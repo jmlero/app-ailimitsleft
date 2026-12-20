@@ -226,9 +226,9 @@ struct PlayerCard: View {
             if let x = l.extra {
                 Text(x).font(HUD.ui(11.5)).foregroundStyle(HUD.dim)
             }
-            // Codex limits come from the last session log, which can be old.
-            if tool == .codex, now.timeIntervalSince(l.fetchedAt) > 15 * 60 {
-                Text("As of the last Codex session, \(Fmt.ago(l.fetchedAt, relativeTo: now))")
+            // Real limits written by the tool itself can be old (last Codex session, last Claude Code message).
+            if let asOf = l.asOf, now.timeIntervalSince(l.fetchedAt) > 15 * 60 {
+                Text("\(asOf), \(Fmt.ago(l.fetchedAt, relativeTo: now))")
                     .font(HUD.ui(11.5)).foregroundStyle(HUD.faint)
             }
             if let n = l.note {
