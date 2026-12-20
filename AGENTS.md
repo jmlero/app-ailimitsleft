@@ -1,0 +1,39 @@
+# AGENTS.md
+
+Notes for AI coding agents working on this repo.
+
+## What it is
+
+ailimitsleft is a small native macOS menu bar app (Swift, SwiftUI `MenuBarExtra`, macOS 14+). It shows 5 hour and weekly limits, tokens and estimated API cost for Claude Code, Codex and Antigravity, read from local log files only.
+
+## Build and check
+
+- Build, install to `~/Applications` and start: `./build.sh`
+- Print all numbers in the terminal: `swift build -c release && .build/release/ailimitsleft --dump`
+- Render the panel to a PNG: `.build/release/ailimitsleft --panel /path/out.png`
+- Render a sample menu bar icon to a PNG: `.build/release/ailimitsleft --icon /path/out.png`
+
+## Files
+
+| File | What it does |
+|---|---|
+| `Sources/ailimitsleft/App.swift` | App entry, `Store` (refresh timer, state, menu bar icon), formatting |
+| `Sources/ailimitsleft/Views.swift` | All SwiftUI views of the panel |
+| `Sources/ailimitsleft/Limits.swift` | Codex limits from session logs, local 5h and weekly estimate for Claude and Antigravity |
+| `Sources/ailimitsleft/Usage.swift` | Parses local `.jsonl` logs into token records, totals per period |
+| `Sources/ailimitsleft/Prices.swift` | API prices and local budgets, editable copies in `~/Library/Application Support/ailimitsleft/` |
+| `Sources/ailimitsleft/Dump.swift` | `--dump`, `--panel` and `--icon` modes |
+| `build.sh` | Builds `ailimitsleft.app`, ad-hoc signs it, installs it |
+
+## Hard rules
+
+1. Offline. No network calls of any kind, not even `localhost`.
+2. Read only. Never write to any tool's files, never read Keychain, login or auth files.
+3. No subprocesses (`security`, `ps`, `lsof`, `pgrep` or others).
+4. The app writes only to its own folder in `~/Library/Application Support/ailimitsleft/`.
+5. Keep it light on battery: rescan only changed files, no timers faster than the 10 minute refresh.
+
+## Style
+
+- Plain, simple English in code comments, UI text and docs. No em dashes.
+- No personal data in the repo: no names, emails, account details, usage numbers or local paths.
