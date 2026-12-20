@@ -5,6 +5,7 @@ let package = Package(
     name: "ailimitsleft",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "ailimitsleft", path: "Sources/ailimitsleft")
+        .executableTarget(name: "ailimitsleft", path: "Sources/ailimitsleft"),
+        .testTarget(name: "ailimitsleftTests", dependencies: ["ailimitsleft"], path: "Tests/ailimitsleftTests"),
     ]
 )

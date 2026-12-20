@@ -58,6 +58,7 @@ extension Fmt {
 struct PanelView: View {
     @EnvironmentObject var store: Store
     @State private var loginStatus = SMAppService.mainApp.status
+    @State private var loginError: String?
     @State private var panelVisible = false
     /// Height of the content, measured. Remembered between openings so the panel opens at the right size.
     @State private var contentHeight = PanelView.lastHeight
@@ -70,8 +71,13 @@ struct PanelView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 10) {
                     header(now: ctx.date)
-                    ForEach(Tool.active) { t in PlayerCard(tool: t, result: store.limits[t], now: ctx.date) }
+                    ForEach(store.tools) { t in PlayerCard(tool: t, result: store.limits[t], now: ctx.date) }
                     CostTable()
+                    ForEach(store.warnings, id: \.self) { w in
+                        Label(w, systemImage: "exclamationmark.triangle.fill")
+                            .font(HUD.ui(11.5, .medium)).foregroundStyle(HUD.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     footer
                 }
                 .padding(14)
@@ -131,24 +137,36 @@ struct PanelView: View {
     }
 
     var footer: some View {
-        HStack(spacing: 14) {
-            Toggle(isOn: Binding(
-                get: { loginStatus == .enabled || loginStatus == .requiresApproval },
-                set: { on in
-                    let app = SMAppService.mainApp
-                    do { if on { try app.register() } else { try app.unregister() } } catch {}
-                    loginStatus = app.status
-                    if loginStatus == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-                })) { Text("Open at login").font(HUD.ui(12)) }
-                .toggleStyle(.checkbox)
-            Spacer()
-            Button("Budgets") { _ = LocalBudgets.load(); NSWorkspace.shared.open(LocalBudgets.fileURL) }
-            Button("Prices") { _ = Prices.load(); NSWorkspace.shared.open(Prices.fileURL) }
-            Button("Quit") { NSApp.terminate(nil) }
+        VStack(alignment: .leading, spacing: 6) {
+            if let e = loginError {
+                Label("Open at login: \(e)", systemImage: "exclamationmark.triangle.fill")
+                    .font(HUD.ui(11.5, .medium)).foregroundStyle(HUD.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 14) {
+                Toggle(isOn: Binding(
+                    get: { loginStatus == .enabled || loginStatus == .requiresApproval },
+                    set: { on in
+                        let app = SMAppService.mainApp
+                        do {
+                            if on { try app.register() } else { try app.unregister() }
+                            loginError = nil
+                        } catch {
+                            loginError = error.localizedDescription
+                        }
+                        loginStatus = app.status
+                        if loginStatus == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                    })) { Text("Open at login").font(HUD.ui(12)) }
+                    .toggleStyle(.checkbox)
+                Spacer()
+                Button("Budgets") { _ = LocalBudgets.load(); NSWorkspace.shared.open(LocalBudgets.fileURL) }
+                Button("Prices") { _ = Prices.load(); NSWorkspace.shared.open(Prices.fileURL) }
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(.borderless)
+            .font(HUD.ui(12, .medium))
+            .foregroundStyle(HUD.dim)
         }
-        .buttonStyle(.borderless)
-        .font(HUD.ui(12, .medium))
-        .foregroundStyle(HUD.dim)
         .padding(.horizontal, 2)
     }
 }
@@ -207,6 +225,11 @@ struct PlayerCard: View {
             }
             if let x = l.extra {
                 Text(x).font(HUD.ui(11.5)).foregroundStyle(HUD.dim)
+            }
+            // Codex limits come from the last session log, which can be old.
+            if tool == .codex, now.timeIntervalSince(l.fetchedAt) > 15 * 60 {
+                Text("As of the last Codex session, \(Fmt.ago(l.fetchedAt, relativeTo: now))")
+                    .font(HUD.ui(11.5)).foregroundStyle(HUD.faint)
             }
             if let n = l.note {
                 Label(n, systemImage: "exclamationmark.triangle.fill")
@@ -292,7 +315,7 @@ struct CostTable: View {
                     Text("").gridColumnAlignment(.leading)
                     ForEach(Period.allCases) { Text($0.rawValue).font(HUD.ui(11.5, .medium)).foregroundStyle(HUD.dim) }
                 }
-                ForEach(Tool.active) { t in
+                ForEach(store.tools) { t in
                     let empty = (store.totals[t]?[.month]?.tokens ?? 1) == 0
                     GridRow {
                         HStack(spacing: 6) {
@@ -307,13 +330,13 @@ struct CostTable: View {
                 GridRow {
                     Text("Total").font(HUD.round(13, .heavy)).foregroundStyle(HUD.gold)
                     ForEach(Period.allCases) { p in
-                        cell(Tool.active.compactMap { store.totals[$0]?[p] }.reduce(Totals(), +), total: true)
+                        cell(store.tools.compactMap { store.totals[$0]?[p] }.reduce(Totals(), +), total: true)
                     }
                 }
             }
             Text("What this usage would cost on the pay-as-you-go API, not what you pay for your plans.")
                 .font(HUD.ui(11)).foregroundStyle(HUD.faint).fixedSize(horizontal: false, vertical: true)
-            let month = Tool.active.compactMap { store.totals[$0]?[.month] }.reduce(Totals(), +)
+            let month = store.tools.compactMap { store.totals[$0]?[.month] }.reduce(Totals(), +)
             if month.unpricedTokens > 0 {
                 Text("\(Fmt.tokens(month.unpricedTokens)) tokens from models with no price set.")
                     .font(HUD.ui(11)).foregroundStyle(HUD.warn)

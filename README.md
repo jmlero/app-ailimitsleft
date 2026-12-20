@@ -18,7 +18,7 @@ Click it to see:
 - Never starts other programs (`security`, `ps`, `lsof`, `pgrep`).
 - Nothing ever leaves your Mac.
 
-Every 10 minutes (paused while the display is asleep) it rescans only the local `.jsonl` log files that changed.
+Every 10 minutes (paused while the display is asleep) it rescans only the local `.jsonl` log files that changed. A file that only grew is read from where the last scan stopped.
 
 ## Install
 
@@ -34,16 +34,37 @@ Check the numbers from the terminal:
 .build/release/ailimitsleft --dump
 ```
 
+Run the tests:
+
+```
+./test.sh
+```
+
 ## Where the data comes from
 
 | | Limits (5h, week) | Tokens and cost |
 |---|---|---|
-| Claude Code | Local estimate: rolling 5h and 7d usage vs `budgets.json` | `~/.claude/projects/**/*.jsonl` |
+| Claude Code | Local estimate: usage in the current 5h and weekly window vs `budgets.json` | `~/.claude/projects/**/*.jsonl` |
 | Claude (2nd) | Same, shown only if `~/.claude-personal` exists | `~/.claude-personal/projects/**/*.jsonl` |
 | Codex | Last `rate_limits` written in the session logs | `~/.codex/sessions/**/*.jsonl` |
-| Antigravity | Local estimate: rolling 5h and 7d usage vs `budgets.json` | `~/.gemini/antigravity*/brain/**/transcript_full.jsonl` |
+| Antigravity | Local estimate: usage in the current 5h and weekly window vs `budgets.json` | `~/.gemini/antigravity*/brain/**/transcript_full.jsonl` |
 
 Claude Code and Antigravity do not write their limits to local logs, so the app estimates them. Edit `~/Library/Application Support/ailimitsleft/budgets.json` (button "Budgets" in the panel) to set the 5h and weekly USD-equivalent budgets that match your plan.
+
+A window starts with your first call (rounded down to the hour) and resets all at once 5 hours (or 7 days) later. The next call after that starts a new one.
+
+### Calibrate the estimate
+
+Compare a card with the real numbers from the tool itself (for example the Antigravity CLI quota screen):
+
+1. Budget: the card shows the USD used in the current window. Set the budget to `USD used / real % used`. Example: $3 used while the tool says 12% used gives a budget of $25.
+2. Weekly reset: if the tool's weekly reset does not follow your first call, copy one real reset time into `weeklyResetAt`. Weeks then line up with it.
+
+```json
+"Antigravity" : { "fiveHourUSD" : 25, "weeklyUSD" : 75, "weeklyResetAt" : "2026-01-08T10:00:00+01:00" }
+```
+
+If `budgets.json` or `prices.json` has a typo, the app keeps your file, uses the defaults and shows a warning in the panel.
 
 ## Cost
 

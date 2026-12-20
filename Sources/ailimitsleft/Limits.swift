@@ -34,32 +34,22 @@ enum Limits {
     private static let codexLock = NSLock()
     private static var codexCache: (path: String, mtime: Date, size: Int, limits: ToolLimits)?
 
-    static func codex() throws -> ToolLimits {
-        if let l = codexFromLogs() { return l }
-        throw LimitsError.message("No Codex session logs found yet")
+    /// Reads the last rate limits Codex wrote. `files` are the Codex session logs from the scanner, newest first.
+    static func codex(files: [LogFile]) throws -> ToolLimits {
+        if let l = codexFromLogs(files) { return l }
+        throw LimitsError.message("No Codex session in the last 31 days")
     }
 
-    static func codexFromLogs() -> ToolLimits? {
-        let root = AppPaths.home.appendingPathComponent(".codex/sessions")
-        guard let e = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
-        ) else { return nil }
-        var files: [(URL, Date, Int)] = []
-        for case let u as URL in e where u.pathExtension == "jsonl" {
-            if let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-               let m = v.contentModificationDate, let s = v.fileSize {
-                files.append((u, m, s))
-            }
-        }
-        let recent = files.sorted(by: { $0.1 > $1.1 }).prefix(20)
+    static func codexFromLogs(_ files: [LogFile]) -> ToolLimits? {
+        let recent = files.prefix(20)
         if let newest = recent.first {
             let cached = codexLock.withLock { codexCache }
-            if let c = cached, c.path == newest.0.path, c.mtime == newest.1, c.size == newest.2 {
+            if let c = cached, c.path == newest.url.path, c.mtime == newest.mtime, c.size == newest.size {
                 return c.limits
             }
         }
         let needle = Data("\"primary\":{".utf8)
-        for (url, _, _) in recent {
+        for url in recent.map(\.url) {
             let found: ToolLimits? = autoreleasepool {
                 guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
                 return data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) -> ToolLimits? in
@@ -97,7 +87,7 @@ enum Limits {
             }
             if let found {
                 if let newest = recent.first {
-                    codexLock.withLock { codexCache = (newest.0.path, newest.1, newest.2, found) }
+                    codexLock.withLock { codexCache = (newest.url.path, newest.mtime, newest.size, found) }
                 }
                 return found
             }
@@ -105,52 +95,61 @@ enum Limits {
         return nil
     }
 
-    // MARK: Local rolling estimate (Claude & Antigravity, 100% offline)
-    /// Estimates 5-hour and 7-day usage bars purely from local JSONL logs against a user-editable
-    /// API-equivalent USD budget in `budgets.json`. Never touches the network or credentials.
+    // MARK: Local estimate (Claude and Antigravity, 100% offline)
+
+    /// Estimates the 5 hour and weekly bars from local logs against a user-editable API-equivalent USD budget
+    /// in `budgets.json`. Never touches the network or credentials.
+    ///
+    /// The windows work like Claude's: a window starts with the first call (rounded down to the hour)
+    /// and everything in it resets at once when it ends. The next call after that starts a new window.
     static func localEstimate(
         for tool: Tool,
         records: [UsageRecord],
-        prices: [String: Price],
+        prices: PriceBook,
         budgets: [String: LocalBudget],
         now: Date = Date()
     ) -> ToolLimits {
         let budget = budgets[tool.rawValue] ?? LocalBudgets.defaultFor(tool)
-        let fiveStart = now.addingTimeInterval(-5 * 3600)
-        let weekStart = now.addingTimeInterval(-7 * 86400)
+        let sorted = records.sorted { $0.date < $1.date }
 
-        var fiveCost = 0.0, fiveTokens = 0
-        var weekCost = 0.0, weekTokens = 0
-        var oldestFive: Date?
-        var oldestWeek: Date?
-
-        for r in records where r.date >= weekStart {
-            let c = r.cost(prices) ?? 0
-            weekCost += c
-            weekTokens += r.total
-            if oldestWeek == nil || r.date < oldestWeek! { oldestWeek = r.date }
-            if r.date >= fiveStart {
-                fiveCost += c
-                fiveTokens += r.total
-                if oldestFive == nil || r.date < oldestFive! { oldestFive = r.date }
+        func window(_ length: TimeInterval, budgetUSD: Double, anchor: Date? = nil) -> (LimitWindow, cost: Double, tokens: Int) {
+            let w = anchor.map { fixedWindow(anchor: $0, length: length, now: now) } ?? activeWindow(sorted, length: length, now: now)
+            guard let w else {
+                return (LimitWindow(usedPercent: 0, resetsAt: nil), 0, 0)
             }
+            var cost = 0.0, tokens = 0
+            for r in sorted where r.date >= w.start && r.date < w.end {
+                cost += prices.cost(r) ?? 0
+                tokens += r.total
+            }
+            let pct = budgetUSD > 0 ? min(cost / budgetUSD * 100, 100) : 0
+            return (LimitWindow(usedPercent: pct, resetsAt: w.end), cost, tokens)
         }
 
-        let fivePct = budget.fiveHourUSD > 0 ? min((fiveCost / budget.fiveHourUSD) * 100, 100) : 0
-        let weekPct = budget.weeklyUSD > 0 ? min((weekCost / budget.weeklyUSD) * 100, 100) : 0
-
-        let fiveWin = LimitWindow(
-            usedPercent: fivePct,
-            resetsAt: oldestFive?.addingTimeInterval(5 * 3600)
-        )
-        let weekWin = LimitWindow(
-            usedPercent: weekPct,
-            resetsAt: oldestWeek?.addingTimeInterval(7 * 86400)
-        )
-
-        var l = ToolLimits(fiveHour: fiveWin, weekly: weekWin, plan: "Local est.", fetchedAt: now)
-        l.extra = "5h: \(Fmt.money(fiveCost)) (\(Fmt.tokens(fiveTokens))) · 7d: \(Fmt.money(weekCost)) (\(Fmt.tokens(weekTokens)))"
+        let five = window(5 * 3600, budgetUSD: budget.fiveHourUSD)
+        let week = window(7 * 86400, budgetUSD: budget.weeklyUSD, anchor: budget.weeklyResetAt)
+        var l = ToolLimits(fiveHour: five.0, weekly: week.0, plan: "Local est.", fetchedAt: now)
+        l.extra = "5h: \(Fmt.money(five.cost)) (\(Fmt.tokens(five.tokens))) · week: \(Fmt.money(week.cost)) (\(Fmt.tokens(week.tokens)))"
         return l
+    }
+
+    /// Fixed slots of `length` lined up with one known reset time (before or after `now`).
+    static func fixedWindow(anchor: Date, length: TimeInterval, now: Date) -> (start: Date, end: Date) {
+        let k = (now.timeIntervalSince(anchor) / length).rounded(.down)
+        let start = anchor.addingTimeInterval(k * length)
+        return (start, start.addingTimeInterval(length))
+    }
+
+    /// The window running at `now`, or nil if there is none. `records` must be sorted by date.
+    static func activeWindow(_ records: [UsageRecord], length: TimeInterval, now: Date) -> (start: Date, end: Date)? {
+        var current: (start: Date, end: Date)?
+        for r in records where r.date <= now {
+            if let c = current, r.date < c.end { continue }
+            let start = Calendar.current.dateInterval(of: .hour, for: r.date)?.start ?? r.date
+            current = (start, start.addingTimeInterval(length))
+        }
+        guard let current, current.end > now else { return nil }
+        return current
     }
 
     private static func double(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }

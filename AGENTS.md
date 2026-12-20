@@ -12,18 +12,21 @@ ailimitsleft is a small native macOS menu bar app (Swift, SwiftUI `MenuBarExtra`
 - Print all numbers in the terminal: `swift build -c release && .build/release/ailimitsleft --dump`
 - Render the panel to a PNG: `.build/release/ailimitsleft --panel /path/out.png`
 - Render a sample menu bar icon to a PNG: `.build/release/ailimitsleft --icon /path/out.png`
+- Run the tests: `./test.sh` (plain `swift test` also works with Xcode; with only the Command Line Tools the script adds the Testing library paths)
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `Sources/ailimitsleft/App.swift` | App entry, `Store` (refresh timer, state, menu bar icon), formatting |
+| `Sources/ailimitsleft/App.swift` | App entry, `Store` (refresh timer, state, menu bar icon), `scanAll` shared with `--dump`, formatting |
 | `Sources/ailimitsleft/Views.swift` | All SwiftUI views of the panel |
-| `Sources/ailimitsleft/Limits.swift` | Codex limits from session logs, local 5h and weekly estimate for Claude and Antigravity |
-| `Sources/ailimitsleft/Usage.swift` | Parses local `.jsonl` logs into token records, totals per period |
-| `Sources/ailimitsleft/Prices.swift` | API prices and local budgets, editable copies in `~/Library/Application Support/ailimitsleft/` |
+| `Sources/ailimitsleft/Limits.swift` | Codex limits from session logs, local 5h and weekly window estimate for Claude and Antigravity |
+| `Sources/ailimitsleft/Usage.swift` | Parses local `.jsonl` logs into token records (a grown file only from where it stopped), totals per period |
+| `Sources/ailimitsleft/Prices.swift` | API prices, local budgets, `PriceBook` (price lookup per model), safe loading of the editable copies in `~/Library/Application Support/ailimitsleft/` |
 | `Sources/ailimitsleft/Dump.swift` | `--dump`, `--panel` and `--icon` modes |
+| `Tests/ailimitsleftTests/` | Parser, incremental read, window and config tests, with made-up log lines only |
 | `build.sh` | Builds `ailimitsleft.app`, ad-hoc signs it, installs it |
+| `test.sh` | Runs the tests |
 
 ## Hard rules
 

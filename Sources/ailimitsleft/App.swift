@@ -22,6 +22,10 @@ struct MainApp: App {
 final class Store: ObservableObject {
     @Published var limits: [Tool: Result<ToolLimits, Error>] = [:] { didSet { updateIcon() } }
     @Published var totals: [Tool: [Period: Totals]] = [:]
+    /// Tools shown, checked again on every refresh (the second Claude account can appear later).
+    @Published private(set) var tools = Tool.active
+    /// Problems with the user's own files, such as a typo in prices.json.
+    @Published var warnings: [String] = []
     @Published var updatedAt: Date?
     @Published var loading = false
     @Published var scanning = false
@@ -42,7 +46,7 @@ final class Store: ObservableObject {
         // Show the last known values right away (also after a restart), until the first local scan finishes.
         if let data = try? Data(contentsOf: Self.cacheURL),
            let saved = try? JSONDecoder().decode([String: ToolLimits].self, from: data) {
-            for t in Tool.active {
+            for t in tools {
                 if var l = saved[t.rawValue] { l.note = nil; limits[t] = .success(l) }
             }
         }
@@ -94,7 +98,7 @@ final class Store: ObservableObject {
 
     /// Menu bar text: for each tool, the % left of its tighter limit (5h or weekly), like a health bar.
     private func makeMenuTitle() -> String {
-        let parts = Tool.active.map { t -> String in
+        let parts = tools.map { t -> String in
             guard case .success(let l)? = limits[t] else { return "\(t.short) –" }
             let used = max(l.fiveHour?.current.usedPercent ?? 0, l.weekly?.current.usedPercent ?? 0)
             return "\(t.short) \(Int((100 - min(used, 100)).rounded()))%"
@@ -105,7 +109,7 @@ final class Store: ObservableObject {
     /// % left of the 5h and the weekly limit for each tool, nil if unknown.
     var leftPerTool: [(five: Double?, week: Double?)] {
         func left(_ w: LimitWindow?) -> Double? { w.map { 100 - min(max($0.current.usedPercent, 0), 100) } }
-        return Tool.active.map { t in
+        return tools.map { t in
             guard case .success(let l)? = limits[t] else { return (nil, nil) }
             return (left(l.fiveHour), left(l.weekly))
         }
@@ -148,10 +152,13 @@ final class Store: ObservableObject {
         lastRefresh = now
         loading = true
         scanning = true
+        let tools = Tool.active
         Task {
-            let (nextLimits, nextTotals) = await scanAllLocal()
-            limits = nextLimits
-            totals = nextTotals
+            let r = await scanInBackground(tools)
+            self.tools = tools
+            limits = r.limits
+            totals = r.totals
+            warnings = r.warnings
             saveCache()
             let done = Date()
             updatedAt = done
@@ -172,37 +179,41 @@ final class Store: ObservableObject {
         if let data = try? JSONEncoder().encode(out) { try? data.write(to: Self.cacheURL) }
     }
 
-    private func scanAllLocal() async -> ([Tool: Result<ToolLimits, Error>], [Tool: [Period: Totals]]) {
+    private func scanInBackground(_ tools: [Tool]) async -> ScanResult {
         let scanner = self.scanner
-        let tools = Tool.active
         return await withCheckedContinuation { cont in
-            scanQueue.async {
-                let prices = Prices.load()
-                let budgets = LocalBudgets.load()
-                let now = Date()
-                var outLimits: [Tool: Result<ToolLimits, Error>] = [:]
-                var outTotals: [Tool: [Period: Totals]] = [:]
-                for t in tools {
-                    let recs = scanner.scan(t)
-                    for p in Period.allCases {
-                        outTotals[t, default: [:]][p] = UsageScanner.totals(recs, from: p.start, prices: prices)
-                    }
-                    if t == .codex {
-                        do {
-                            outLimits[t] = .success(try Limits.codex())
-                        } catch {
-                            outLimits[t] = .failure(error)
-                        }
-                    } else {
-                        outLimits[t] = .success(
-                            Limits.localEstimate(for: t, records: recs, prices: prices, budgets: budgets, now: now)
-                        )
-                    }
-                }
-                cont.resume(returning: (outLimits, outTotals))
-            }
+            scanQueue.async { cont.resume(returning: Self.scanAll(tools, scanner: scanner)) }
         }
     }
+
+    /// One full local scan: token totals per period and limits per tool. Used by the app and by `--dump`.
+    nonisolated static func scanAll(_ tools: [Tool], scanner: UsageScanner, now: Date = Date()) -> ScanResult {
+        let prices = Prices.load()
+        let budgets = LocalBudgets.load()
+        let book = PriceBook(prices.table)
+        var out = ScanResult()
+        out.warnings = [prices.warning, budgets.warning].compactMap { $0 }
+        for t in tools {
+            let recs = scanner.scan(t)
+            out.calls[t] = recs.count
+            for p in Period.allCases {
+                out.totals[t, default: [:]][p] = UsageScanner.totals(recs, from: p.start, prices: book)
+            }
+            if t == .codex {
+                out.limits[t] = Result { try Limits.codex(files: scanner.files[.codex] ?? []) }
+            } else {
+                out.limits[t] = .success(Limits.localEstimate(for: t, records: recs, prices: book, budgets: budgets.table, now: now))
+            }
+        }
+        return out
+    }
+}
+
+struct ScanResult {
+    var limits: [Tool: Result<ToolLimits, Error>] = [:]
+    var totals: [Tool: [Period: Totals]] = [:]
+    var calls: [Tool: Int] = [:]
+    var warnings: [String] = []
 }
 
 // MARK: - Formatting

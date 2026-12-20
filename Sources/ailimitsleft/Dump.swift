@@ -47,21 +47,12 @@ enum Dump {
             exit(0)
         }
         guard CommandLine.arguments.contains("--dump") else { return }
-        let prices = Prices.load()
-        let budgets = LocalBudgets.load()
-        let scanner = UsageScanner()
-        var scanned: [Tool: [UsageRecord]] = [:]
+        let start = Date()
+        let r = Store.scanAll(Tool.active, scanner: UsageScanner())
+        for w in r.warnings { print("! \(w)") }
         for t in Tool.active {
-            let start = Date()
-            let recs = scanner.scan(t)
-            scanned[t] = recs
-            let l: ToolLimits?
-            if t == .codex {
-                l = try? Limits.codex()
-            } else {
-                l = Limits.localEstimate(for: t, records: recs, prices: prices, budgets: budgets)
-            }
-            if let l {
+            switch r.limits[t] {
+            case .success(let l)?:
                 func w(_ x: LimitWindow?) -> String {
                     guard let x = x?.current else { return "n/a" }
                     return String(format: "%.1f%% used, %@", x.usedPercent, Fmt.resets(x.resetsAt))
@@ -69,15 +60,19 @@ enum Dump {
                 print("\(t.rawValue) [\(l.plan ?? "?")]  5h: \(w(l.fiveHour))  week: \(w(l.weekly))")
                 if let e = l.extra { print("   \(e)") }
                 if let n = l.note { print("   ! \(n)") }
-            } else {
+                if t == .codex { print("   as of \(Fmt.ago(l.fetchedAt))") }
+            case .failure(let e)?:
+                print("\(t.rawValue): \(e.localizedDescription)")
+            case nil:
                 print("\(t.rawValue): no local logs found")
             }
             let cols = Period.allCases.map { p -> String in
-                let x = UsageScanner.totals(recs, from: p.start, prices: prices)
+                let x = r.totals[t]?[p] ?? Totals()
                 return "\(p.rawValue): \(Fmt.tokens(x.tokens)) \(Fmt.money(x.cost))" + (x.unpricedTokens > 0 ? " (unpriced \(Fmt.tokens(x.unpricedTokens)))" : "")
             }
-            print(String(format: "   %d calls (%.1fs)  ", recs.count, Date().timeIntervalSince(start)) + cols.joined(separator: " | "))
+            print("   \(r.calls[t] ?? 0) calls  " + cols.joined(separator: " | "))
         }
+        print(String(format: "scan took %.1fs", Date().timeIntervalSince(start)))
         exit(0)
     }
 }
